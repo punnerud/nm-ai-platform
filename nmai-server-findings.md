@@ -9,7 +9,9 @@ leaderboard. Every finding below was reproduced against a running stack; none is
 inferred from reading alone.
 
 Seed data, the demo validator and all scratch files were kept outside the
-repository, which was left unmodified during the review.
+repository, which was left unmodified during the review — `git diff a607f78 -- apps/`
+is empty. Finding 1 was additionally re-verified from a pristine clone built with
+`--no-cache`, to rule out the review environment as a cause.
 
 ## Summary
 
@@ -64,6 +66,21 @@ docker run --rm -e PYTHONPATH=/app -e TASK_ID=<any-uuid> championship-validator
 With `PYTHONPATH=/app` the process reaches the intended fail-closed guard, which
 confirms the import path is the only thing in the way.
 
+Verified from a clean room: a fresh `git clone` of this repository at `a607f78`,
+built with `--no-cache`, run with no bind mounts and no environment beyond
+`TASK_ID`, fails identically. `/app/shared` is present in the image with every
+module in it, so this is a `sys.path` problem, not a missing-file problem.
+
+**Not specific to Docker.** `just validator-template` runs
+`cd apps/validators && validator-template/.venv/bin/python validator-template/main.py`
+(`justfile:113-115`), which puts `validator-template/` on `sys.path` for exactly
+the same reason. Both documented ways to start a validator are affected.
+
+The requirement is already known elsewhere in the repo: CI runs the validator
+tests as `PYTHONPATH=apps/validators python -m pytest -q apps/validators/tests`
+(`.github/workflows/ci.yml:94`). `PYTHONPATH` appears zero times in
+`apps/validators/Dockerfile`.
+
 **Why CI does not catch it.** The `containers` job builds the image and then runs
 `docker run --rm --entrypoint id "$image" -u` for the non-root assertion
 (`.github/workflows/ci.yml:136-141`). Overriding the entrypoint means the real
@@ -75,6 +92,9 @@ confirms the import path is the only thing in the way.
 ```dockerfile
 ENV PYTHONPATH=/app
 ```
+
+and in the `justfile`, run the module with `/app`-equivalent on the path — e.g.
+`PYTHONPATH=. validator-template/.venv/bin/python validator-template/main.py`.
 
 Worth pairing with a CI smoke step that runs the actual `CMD` and asserts the
 process fails with the fail-closed `RuntimeError` rather than an import error.
