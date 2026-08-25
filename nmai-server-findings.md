@@ -17,7 +17,7 @@ is empty. Finding 1 was additionally re-verified from a pristine clone built wit
 
 | # | Severity | Finding | Location |
 |---|---|---|---|
-| 1 | **Critical** | Validator image cannot start at all | `apps/validators/Dockerfile:18` |
+| 1 | **Critical** | Validator cannot start — all three documented entry points | `apps/validators/Dockerfile:18` |
 | 2 | Medium | No submission UI for `endpoint` tasks | `apps/frontend/.../submit-client.tsx:114` |
 | 3 | Medium | Quota request targets a route that does not exist | `apps/frontend/.../submit-client.tsx:47` |
 | 4 | Low | `max_upload_mb` missing from the task list response | `apps/backend/app/routers/competitions.py:48` |
@@ -76,10 +76,36 @@ module in it, so this is a `sys.path` problem, not a missing-file problem.
 (`justfile:113-115`), which puts `validator-template/` on `sys.path` for exactly
 the same reason. Both documented ways to start a validator are affected.
 
+**The template's own README documents the failing command.**
+`apps/validators/validator-template/README.md:28-34` instructs the operator to
+`cd apps/validators` and run `python validator-template/main.py`, then states:
+"The process will still refuse to start until the template has been implemented."
+The author expected the fail-closed `RuntimeError`. What actually happens is
+`ModuleNotFoundError` at import time, several steps earlier. Documented behaviour
+and real behaviour disagree.
+
 The requirement is already known elsewhere in the repo: CI runs the validator
 tests as `PYTHONPATH=apps/validators python -m pytest -q apps/validators/tests`
-(`.github/workflows/ci.yml:94`). `PYTHONPATH` appears zero times in
-`apps/validators/Dockerfile`.
+(`.github/workflows/ci.yml:94`). `PYTHONPATH` appears nowhere else in the
+repository — not in `apps/validators/Dockerfile`, not in `compose.yaml`, and
+there are no deployment manifests that could supply it at run time.
+
+**Ruled out as environment-specific.** The image contains no `shared`
+distribution and no `.pth` file in `site-packages`, so nothing was expected to
+put `/app` on the path. The pattern reproduces with no repository files involved
+at all, on both architectures:
+
+```bash
+docker run --rm --platform linux/amd64 python:3.13-slim sh -c '
+  mkdir -p /app/shared /app/sub && : > /app/shared/__init__.py
+  printf "from shared import x\n" > /app/sub/main.py
+  cd /app && python sub/main.py'
+# ModuleNotFoundError: No module named 'shared'      (linux/amd64 and linux/arm64)
+```
+
+With `PYTHONPATH=/app` the same command resolves the import. This is documented
+CPython behaviour — `sys.path[0]` is the script's directory, never the working
+directory — so it is independent of host OS, architecture and Docker version.
 
 **Why CI does not catch it.** The `containers` job builds the image and then runs
 `docker run --rm --entrypoint id "$image" -u` for the non-root assertion
